@@ -24,7 +24,7 @@ def cmd_doctor(_args):
     print(f"generator cli       {gen_path or f'not found ({gen_cmd})'}")
     print(f"local ml ranker     {'available (sklearn)' if has_sklearn else 'heuristic mode (install scikit-learn for ML)'}")
     for k, ok in env_state.items():
-        print(f"{k:20s}{'set' if ok else 'unset'}")
+        print(f"{k:28s}{'set' if ok else 'unset'}")
     return 0 if py_ok else 1
 
 
