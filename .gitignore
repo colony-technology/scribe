@@ -1,0 +1,14 @@
+__pycache__/
+*.pyc
+*.pyo
+*.egg-info/
+dist/
+build/
+.venv/
+*.pkl
+*.log
+*.tsv
+.DS_Store
+upload_cache.json
+stage-receipt-*.json
+substack_session.json
