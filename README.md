@@ -166,3 +166,7 @@ sklearn not installed     core pipeline works; install scikit-learn only for loc
 python3 -m unittest discover -s tests -v
 scripts/check-release-clean.sh
 ```
+
+## method
+
+see [METHOD.md](METHOD.md) for the exact repeatable operating procedure (short replies vs long articles, fixed-text locking, 4-dial steering, local ranking, direct meter pacing, and read-aloud rules).
