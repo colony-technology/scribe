@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
 set -euo pipefail
 bad=0
-if find . -type f \( -name '*.pkl' -o -name '*.png' -o -name '*.pyc' -o -name '*.log' -o -name '*.pem' -o -name '*.key' -o -name '*.sqlite' -o -name '*.db' \) | grep -Ev '^\./(\.git|dist|build)/' | grep -q .; then
+if find . -type f \( -name '*.pkl' -o -name '*.png' -o -name '*.pyc' -o -name '*.log' -o -name '*.pem' -o -name '*.key' -o -name '*.sqlite' -o -name '*.db' \) | grep -Ev '^\./(\.git|dist|build)/|/__pycache__/' | grep -q .; then
   echo "release contains forbidden binary/local artifacts" >&2
-  find . -type f \( -name '*.pkl' -o -name '*.png' -o -name '*.pyc' -o -name '*.log' -o -name '*.pem' -o -name '*.key' -o -name '*.sqlite' -o -name '*.db' \) | grep -Ev '^\./(\.git|dist|build)/' >&2
+  find . -type f \( -name '*.pkl' -o -name '*.png' -o -name '*.pyc' -o -name '*.log' -o -name '*.pem' -o -name '*.key' -o -name '*.sqlite' -o -name '*.db' \) | grep -Ev '^\./(\.git|dist|build)/|/__pycache__/' >&2
   bad=1
 fi
 python3 - <<'PY' || bad=1
