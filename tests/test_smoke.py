@@ -72,6 +72,61 @@ class TestScribeSmoke(unittest.TestCase):
         self.assertTrue(res["hard_pass"])
         self.assertGreaterEqual(res["rank_score"], 80.0)
 
+    def test_short_mode_whole_document_hillclimb(self):
+        import os
+        import tempfile
+
+        with tempfile.TemporaryDirectory() as td:
+            src_p = os.path.join(td, "src.md")
+            fix_p = os.path.join(td, "fixed.txt")
+            work_d = os.path.join(td, "work")
+            locked_cite = "Citation 2026: https://example.org/proof"
+            open(src_p, "w", encoding="utf-8").write(
+                "Opening sentence with 20 circuits. Second sentence checks `rules.py` on all inputs.\n\n"
+                + locked_cite
+                + "\n"
+            )
+            open(fix_p, "w", encoding="utf-8").write(locked_cite + "\n")
+
+            def fake_gen(sentences, prev_ctx, model, rescue_note=""):
+                return {
+                    0: {"a": "Plain opening covering 20 circuits.", "b": "Dropped number bad."},
+                    1: {"a": "Next we checked `rules.py` across every input."},
+                }
+
+            def fake_scan(doc_text):
+                score = 0.20
+                if "Plain opening covering 20 circuits." in doc_text:
+                    score += 0.40
+                if "Next we checked `rules.py` across every input." in doc_text:
+                    score += 0.35
+                return {
+                    "fraction_human": score,
+                    "human_pct": round(score * 100),
+                    "ai_pct": max(0, 100 - round(score * 100)),
+                    "assisted_pct": 0,
+                    "words": len(doc_text.split()),
+                    "elapsed_s": 0.01,
+                }
+
+            summary = spaceship_ratchet.run_ratchet(
+                source_path=src_p,
+                work_dir=work_d,
+                fixed_path=fix_p,
+                bar=92,
+                short_mode=True,
+                use_meter=True,
+                reset=True,
+                generator_fn=fake_gen,
+                scanner_fn=fake_scan,
+            )
+            kept = open(os.path.join(work_d, "kept.md"), encoding="utf-8").read()
+            self.assertIn("mode: short", summary)
+            self.assertIn("human 95", summary)
+            self.assertIn("Plain opening covering 20 circuits.", kept)
+            self.assertIn("Next we checked `rules.py` across every input.", kept)
+            self.assertIn(locked_cite, kept)
+
 
 if __name__ == "__main__":
     unittest.main()

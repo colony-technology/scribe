@@ -63,11 +63,12 @@ d      plainness   direct bench speech, ordinary verbs, zero fluff
 05  fast-2 rescue     if below --bar, re-fan with secondary model family and re-scan
 06  sentence bisect   if still below --bar, ratchet sentence by sentence (top-k)
 07  short-piece rule  platform meter requires >= 115 words; for short replies
-                      (150-350 words), run full sentence mode (--top-k 3, no --block-mode)
-                      and verify whole-document score at the end
+                      (150-400 words), pass --short-mode so every sentence
+                      hill-climbs inside the full document instead of skipping
+                      the opening 115 words as unread
 ```
 
-use `--block-mode` for long articles (`1,500+` words) to stay fast; drop `--block-mode` for short replies, abstracts, and issue responses (`< 500` words).
+use `--block-mode` for long articles (`1,500+` words) to stay fast; pass `--short-mode` for short replies, abstracts, and issue responses (`150-400` words).
 
 ## 5. exact commands
 
@@ -92,9 +93,9 @@ scribe run \
   --fixed reply/fixed-text.txt \
   --work-dir reply/work \
   --bar 92 \
-  --floor 85 \
   --top-k 3 \
-  --scan-interval 9.5
+  --scan-interval 9.5 \
+  --short-mode
 ```
 
 verify before staging or handoff:

@@ -74,6 +74,7 @@ def main(argv=None):
     p_run.add_argument("--top-k", type=int, default=2)
     p_run.add_argument("--scan-interval", type=float, default=9.5)
     p_run.add_argument("--block-mode", action="store_true")
+    p_run.add_argument("--short-mode", action="store_true", help="whole-document hill-climb for short replies (150-400 words)")
     p_run.add_argument("--no-meter", action="store_true")
     p_run.add_argument("--reset", action="store_true")
 
@@ -144,6 +145,7 @@ def main(argv=None):
             top_k=args.top_k,
             scan_interval=args.scan_interval,
             block_mode=args.block_mode,
+            short_mode=args.short_mode,
             use_meter=not args.no_meter,
             reset=args.reset,
         )

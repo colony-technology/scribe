@@ -142,14 +142,36 @@ def render_document(state: dict, include_tables: bool = True, upto_block=None, e
     return "\n\n".join(parts) + "\n"
 
 
+def render_full_with_override(state: dict, include_tables: bool = True, replace_pos=None, replace_text=None) -> str:
+    """Render the entire document using kept sentences where present, falling back to source sentences."""
+    parts = []
+    for bi, blk in enumerate(state["blocks"]):
+        if blk["kind"] == "fixed":
+            if include_tables or not blk.get("is_table"):
+                parts.append(blk["text"])
+        else:
+            sents = list(blk["kept"]) if blk.get("kept") else list(blk["source_sentences"])
+            if replace_pos is not None and replace_pos[0] == bi:
+                si = replace_pos[1]
+                if 0 <= si < len(sents):
+                    sents[si] = replace_text
+            if sents:
+                parts.append(" ".join(sents))
+    return "\n\n".join(parts) + "\n"
+
+
 def save_state(work_dir: str, state: dict):
     tmp = os.path.join(work_dir, "kept.json.tmp")
     with open(tmp, "w", encoding="utf-8") as fh:
         json.dump(state, fh, indent=2, ensure_ascii=False)
     os.replace(tmp, os.path.join(work_dir, "kept.json"))
-    upto = len(state["blocks"]) - 1 if state.get("completed") else min(state["cursor_block"], len(state["blocks"]) - 1)
+    if state.get("short_mode"):
+        rendered = render_full_with_override(state, include_tables=True)
+    else:
+        upto = len(state["blocks"]) - 1 if state.get("completed") else min(state["cursor_block"], len(state["blocks"]) - 1)
+        rendered = render_document(state, include_tables=True, upto_block=upto)
     with open(os.path.join(work_dir, "kept.md"), "w", encoding="utf-8") as fh:
-        fh.write(render_document(state, include_tables=True, upto_block=upto))
+        fh.write(rendered)
 
 
 def run_ratchet(
@@ -164,8 +186,11 @@ def run_ratchet(
     top_k: int = 2,
     scan_interval: float = 9.5,
     block_mode: bool = False,
+    short_mode: bool = False,
     use_meter: bool = True,
     reset: bool = False,
+    generator_fn=None,
+    scanner_fn=None,
 ):
     os.makedirs(work_dir, exist_ok=True)
     state_path = os.path.join(work_dir, "kept.json")
@@ -175,18 +200,27 @@ def run_ratchet(
 
     primary_model = model or os.environ.get("SCRIBE_MODEL", "gemini-4-hydrogen-low")
     sec_model = rescue_model or os.environ.get("SCRIBE_RESCUE_MODEL", "gemini-3.8-flash-low")
+    gen_fn = generator_fn or call_cli_generator
 
     if os.path.exists(state_path) and not reset:
         state = json.load(open(state_path, encoding="utf-8"))
         print(f"resuming {work_dir}: block={state['cursor_block']} sent={state['cursor_sent']} tries={state['tries']}", flush=True)
     else:
         parsed = split_blocks(src_text, fixed_lines)
-        blocks = [b if b["kind"] == "fixed" else {"kind": "prose", "source_sentences": b["sentences"], "kept": []} for b in parsed]
+        blocks = [
+            b if b["kind"] == "fixed" else {
+                "kind": "prose",
+                "source_sentences": b["sentences"],
+                "kept": list(b["sentences"]) if short_mode else [],
+            }
+            for b in parsed
+        ]
         state = {
             "source": os.path.abspath(source_path),
             "fixed": os.path.abspath(fixed_path) if fixed_path else None,
             "bar": bar,
             "floor": floor,
+            "short_mode": short_mode,
             "model": primary_model,
             "rescue_model": sec_model,
             "cursor_block": 0,
@@ -198,7 +232,115 @@ def run_ratchet(
         save_state(work_dir, state)
 
     rb = local_ranker.load_model(ranker_model_path) if ranker_model_path else None
-    sub = SubstackClient(timeout=60, min_scan_interval=scan_interval) if use_meter else None
+    sub = None if (not use_meter or scanner_fn is not None) else SubstackClient(timeout=60, min_scan_interval=scan_interval)
+    scan_fn = scanner_fn or (sub.scan_text if sub is not None else None)
+
+    if short_mode:
+        editable = []
+        for bi, blk in enumerate(state["blocks"]):
+            if blk["kind"] != "prose":
+                continue
+            for si, orig in enumerate(blk["source_sentences"]):
+                if orig.strip() not in fixed_set:
+                    editable.append((bi, si, orig))
+
+        def eval_doc(doc_text):
+            if scan_fn is not None:
+                state["tries"] += 1
+                res = scan_fn(doc_text)
+                return float(res.get("fraction_human", res["human_pct"] / 100.0)), res
+            sc = local_ranker.score_candidate(doc_text, model_bundle=rb)
+            return sc["rank_score"] / 100.0, {"human_pct": round(sc["rank_score"]), "ai_pct": max(0, 100 - round(sc["rank_score"])), "assisted_pct": 0, "words": len(doc_text.split()), "elapsed_s": 0.0}
+
+        full_seed = render_full_with_override(state, include_tables=False)
+        best_val, best_res = eval_doc(full_seed)
+        print(f"short-mode baseline: human={best_res['human_pct']}% ({len(editable)} editable sentences)", flush=True)
+
+        if editable and best_val * 100.0 < bar:
+            flat_orig = [orig for _, _, orig in editable]
+            var_map = gen_fn(flat_orig, full_seed, model=primary_model)
+            pool = {(bi, si): [orig] for bi, si, orig in editable}
+            for idx, (bi, si, orig) in enumerate(editable):
+                for v in (var_map.get(idx) or {}).values():
+                    if v and v not in pool[(bi, si)] and valid_candidate(v, orig):
+                        pool[(bi, si)].append(v)
+
+            if sec_model and best_val * 100.0 < bar:
+                try:
+                    rmap = gen_fn(flat_orig, full_seed, model=sec_model, rescue_note=f"Baseline read {best_res['human_pct']}% human (target {bar}%). Write plainer, direct bench prose.")
+                    for idx, (bi, si, orig) in enumerate(editable):
+                        for v in (rmap.get(idx) or {}).values():
+                            if v and v not in pool[(bi, si)] and valid_candidate(v, orig):
+                                pool[(bi, si)].append(v)
+                except Exception as e:
+                    print(f"  short-mode rescue err: {e}", flush=True)
+
+            # Single whole-document local-ranker jump before sentence hill-climb
+            saved_kept = {bi: list(blk["kept"]) for bi, blk in enumerate(state["blocks"]) if blk["kind"] == "prose"}
+            for bi, si, orig in editable:
+                scored = []
+                for cand in pool[(bi, si)]:
+                    dtxt = render_full_with_override(state, include_tables=False, replace_pos=(bi, si), replace_text=cand)
+                    scored.append((local_ranker.score_candidate(dtxt, model_bundle=rb)["rank_score"], cand))
+                scored.sort(key=lambda x: -x[0])
+                state["blocks"][bi]["kept"][si] = scored[0][1]
+            j_val, j_res = eval_doc(render_full_with_override(state, include_tables=False))
+            print(f"  short-mode local jump: human={j_res['human_pct']}%", flush=True)
+            if j_val > best_val + 0.001:
+                best_val, best_res = j_val, j_res
+                save_state(work_dir, state)
+            else:
+                for bi, klist in saved_kept.items():
+                    state["blocks"][bi]["kept"] = klist
+
+            # Whole-document sentence-by-sentence hill-climb (never skips opening 115 words)
+            for bi, si, orig in editable:
+                if best_val * 100.0 >= bar:
+                    break
+                cur = state["blocks"][bi]["kept"][si]
+                alts = [c for c in pool[(bi, si)] if c != cur]
+                scored = []
+                for cand in alts:
+                    dtxt = render_full_with_override(state, include_tables=False, replace_pos=(bi, si), replace_text=cand)
+                    scored.append((local_ranker.score_candidate(dtxt, model_bundle=rb)["rank_score"], cand))
+                scored.sort(key=lambda x: -x[0])
+                for rsc, cand in scored[:top_k]:
+                    dtxt = render_full_with_override(state, include_tables=False, replace_pos=(bi, si), replace_text=cand)
+                    val, res = eval_doc(dtxt)
+                    if val > best_val + 0.001:
+                        state["blocks"][bi]["kept"][si] = cand
+                        best_val, best_res = val, res
+                        state["cursor_block"] = bi
+                        state["cursor_sent"] = si + 1
+                        save_state(work_dir, state)
+                        print(f"  [short b{bi}:s{si}] KEEP human={res['human_pct']}% (local={rsc:.1f})", flush=True)
+                        if best_val * 100.0 >= bar:
+                            break
+
+        state["completed"] = True
+        save_state(work_dir, state)
+        kept_md = os.path.join(work_dir, "kept.md")
+        kept_txt = open(kept_md, encoding="utf-8").read()
+        fd = factdiff.diff_texts(src_text, kept_txt)
+        missing_fixed = [ln for ln in fixed_set if ln not in kept_txt]
+        pangram_line = (
+            f"AI {best_res['ai_pct']}  assisted {best_res['assisted_pct']}  human {best_res['human_pct']} ({best_res['words']} words, {best_res['elapsed_s']}s)"
+            if scan_fn is not None
+            else "skipped (--no-meter)"
+        )
+        summary = (
+            f"DONE | {time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime())}\n"
+            f"mode: short\n"
+            f"model: {primary_model} (rescue: {sec_model})\n"
+            f"kept_md: {kept_md}\n"
+            f"tries: {state['tries']}\n"
+            f"pangram: {pangram_line}\n"
+            f"factdiff: {factdiff.format_diff(fd)}\n"
+            f"fixed_text: {'OK' if not missing_fixed else f'MISSING {len(missing_fixed)}'}\n"
+        )
+        open(os.path.join(work_dir, "DONE"), "w", encoding="utf-8").write(summary)
+        print("\n" + summary, flush=True)
+        return summary
 
     def rank_for_sentence(orig, dials, bi):
         cands = [("orig", orig)] + [(k, v) for k, v in dials.items() if v and v != orig]
