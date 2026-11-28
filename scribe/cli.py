@@ -6,7 +6,7 @@ import os
 import shutil
 import sys
 
-from . import __version__, factdiff, lint, local_ranker, spaceship_ratchet, stage_article
+from . import __version__, factdiff, lint, local_ranker, revise, spaceship_ratchet, stage_article
 from .substack_api import SubstackClient
 
 
@@ -29,11 +29,16 @@ def cmd_doctor(_args):
 
 
 def main(argv=None):
+    raw_argv = list(sys.argv[1:] if argv is None else argv)
+    if raw_argv and raw_argv[0] == "revise":
+        sys.exit(revise.run_revise(raw_argv[1:]))
+
     ap = argparse.ArgumentParser(prog="scribe", description="author-voiced publishing pipeline")
     ap.add_argument("--version", action="version", version=f"scribe {__version__}")
     sub = ap.add_subparsers(dest="cmd", required=True)
 
     sub.add_parser("doctor", help="check environment readiness")
+    sub.add_parser("revise", help="keep and review editorial revisions with protected passages")
 
     p_lint = sub.add_parser("lint", help="flag slop, frames, hedges, em-dashes, brand case")
     p_lint.add_argument("files", nargs="+")
