@@ -6,7 +6,7 @@ import os
 import shutil
 import sys
 
-from . import __version__, factdiff, lint, local_ranker, revise, spaceship_ratchet, stage_article
+from . import __version__, factdiff, lint, local_ranker, revise, semantic, spaceship_ratchet, stage_article
 from .substack_api import SubstackClient
 
 
@@ -19,6 +19,7 @@ def cmd_doctor(_args):
     env_state = {k: bool(os.environ.get(k)) for k in env_keys}
 
     print(f"scribe {__version__}")
+    print(f"writing method      {semantic.METHOD_VERSION}")
     print("──────────────────────────────────────────────────────────────")
     print(f"python              {sys.version.split()[0]} ({'ok' if py_ok else 'upgrade to 3.10+'})")
     print(f"generator cli       {gen_path or f'not found ({gen_cmd})'}")
@@ -67,7 +68,7 @@ def main(argv=None):
     p_sc.add_argument("files", nargs="+")
     p_sc.add_argument("--draft-id", type=int, default=None)
 
-    p_run = sub.add_parser("run", help="run 4-dial Spaceship steering ratchet")
+    p_run = sub.add_parser("run", help="reconstruct meaning, complete supported relations, realize and review prose")
     p_run.add_argument("--source", required=True)
     p_run.add_argument("--fixed", default=None)
     p_run.add_argument("--work-dir", required=True)
@@ -82,6 +83,11 @@ def main(argv=None):
     p_run.add_argument("--short-mode", action="store_true", help="whole-document hill-climb for short replies (150-400 words)")
     p_run.add_argument("--no-meter", action="store_true")
     p_run.add_argument("--reset", action="store_true")
+    p_run.add_argument("--evidence", help="JSON map of source IDs to relevant verified excerpts")
+    p_run.add_argument("--reviewer-model", default=None)
+    p_run.add_argument("--voice", help="author-approved paired voice examples (default: local profile)")
+    p_run.add_argument("--legacy", action="store_true", help="resume historical Spaceship jobs only")
+    p_run.add_argument("--no-rescue", action="store_true", help=argparse.SUPPRESS)
 
     p_st = sub.add_parser("stage", help="upload plates and stage unpublished Substack draft")
     p_st.add_argument("--md", required=True)
@@ -138,6 +144,12 @@ def main(argv=None):
         sys.exit(0)
 
     if args.cmd == "run":
+        if not args.legacy:
+            result = semantic.run_semantic(args.source, args.work_dir, fixed_path=args.fixed, evidence_path=args.evidence, model=args.model, reviewer_model=args.reviewer_model, voice_path=args.voice, reset=args.reset)
+            print(json.dumps(result, ensure_ascii=False, indent=2))
+            sys.exit(0 if result["status"] == "ready-for-author" else 2)
+        if not os.path.isfile(os.path.join(args.work_dir, "kept.json")) or args.reset:
+            ap.error("--legacy is reserved for existing historical jobs; use a new work directory for semantic editing")
         spaceship_ratchet.run_ratchet(
             source_path=args.source,
             work_dir=args.work_dir,

@@ -1,5 +1,12 @@
 # Changelog
 
+## v0.2.0
+
+- Semantic graph and supported completion are the default writing method.
+- Paired voice calibration, whole-piece realization, independent semantic review and protected facts.
+- Preserve historical ratchet jobs; classification readings are separate observations.
+- Include the editorial revision module used by the CLI.
+
 ## v0.1.0
 
 - Initial public release of scribe.

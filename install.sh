@@ -19,6 +19,12 @@ for arg in "$@"; do
   esac
 done
 
+PYTHON_BIN="${SCRIBE_PYTHON:-python3}"
+if ! "$PYTHON_BIN" -c 'import sys; raise SystemExit(sys.version_info < (3,10))'; then
+  echo "scribe requires Python 3.10+; set SCRIBE_PYTHON to a compatible interpreter" >&2
+  exit 1
+fi
+PYTHON_BIN="$(command -v "$PYTHON_BIN")"
 mkdir -p "$BIN_DIR" "$LIB_DIR"
 
 if [ "$FROM_SOURCE" -eq 1 ]; then
@@ -46,7 +52,7 @@ fi
 cat > "$BIN_DIR/scribe" <<EOF
 #!/usr/bin/env sh
 export PYTHONPATH="$LIB_DIR:\${PYTHONPATH:-}"
-exec python3 -m scribe.cli "\$@"
+exec "$PYTHON_BIN" -m scribe.cli "\$@"
 EOF
 chmod +x "$BIN_DIR/scribe"
 

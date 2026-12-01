@@ -1,20 +1,10 @@
 # scribe
 
-author-voiced publishing pipeline for long-form technical drafts.
+author-voiced writing pipeline for technical prose, articles, replies and announcements.
 
-freeze every number, quote, and command.
-steer one dial at a time, check locally, calibrate against the platform meter, and stage an unpublished draft with plates.
+The meaning determines the construction. Extract the propositions, order their dependencies, complete supported relations, contract framing, resolve the language and realize the author’s cadence. Spaceship steers local changes; the meter supplies descriptive feedback.
 
-```text
-SCRIBE
-──────────────────────────────────────────────────────────────
-
-source draft + fixed facts  ──►  4-dial steering  ──►  local ranker
-                                    (spaceship)            │
-                                                           ├─ lint / slop / overlap
-                                                           ├─ factdiff + quote lock
-                                                           └─ platform meter ──► unpublished draft
-```
+Read [METHOD.md](METHOD.md) for the governing transformation. All new `scribe run` jobs use semantic-v1. Existing ratchet jobs can resume with `--legacy`.
 
 ## install
 
@@ -48,87 +38,19 @@ cd scribe
 
 ## start
 
-check the local environment first.
-
-```bash
+```sh
 scribe doctor
+scribe run --source article/source.md --fixed article/fixed-text.txt --evidence article/evidence.json --work-dir article/work
 ```
 
-prepare a working folder with a draft and a fixed-lines file.
+`--evidence` is optional and maps source identifiers to verified excerpts. `--fixed` protects exact lines. `--voice` accepts author-approved paired examples, otherwise the local profile is used when present. Inspect `proposal.json`, `review.json` and `semantic-state.json` in the job. `kept.md` is produced only after the source-preservation gate and separate semantic review pass. That output is ready for author review.
 
-```text
-article/
-──────────────────────────────────────────────────────────────
-source.md             stage-1 draft
-fixed-text.txt        locked titles, captions, and verbatim quotes
-plates-manifest.json  optional image and equation plate map
+```sh
+scribe lint article/work/kept.md
+scribe factdiff article/source.md article/work/kept.md
 ```
 
-run the ratchet:
-
-```bash
-scribe run \
-  --source article/source.md \
-  --fixed article/fixed-text.txt \
-  --work-dir article/work \
-  --bar 92
-```
-
-stage the finished unpublished draft:
-
-```bash
-scribe stage \
-  --md article/work/kept.md \
-  --draft-id 0 \
-  --title "your title" \
-  --manifest article/plates-manifest.json
-```
-
-scribe never publishes or emails subscribers. it writes an unpublished draft and prints its server readback receipt and secret preview link.
-
-## controls
-
-```text
-command                action
-──────────────────────────────────────────────────────────────
-scribe doctor          check python, generator cli, optional sklearn, and env vars
-scribe lint FILE       flag slop openers, frames, hedges, em-dashes, and brand case
-scribe overlap FILE    measure lifted word runs against a reference corpus
-scribe factdiff A B    verify every number in A survives unchanged in B
-scribe rank FILE       score voice proximity, burstiness, and hard integrity gates
-scribe train           train local ranker from labeled human and model folders
-scribe scan FILE       run direct substack api pangram scan (zero gui)
-scribe run             run 4-dial spaceship ratchet with crash-proof checkpoints
-scribe stage           upload plates and write unpublished prosemirror draft
-```
-
-## workflow
-
-```text
-01  write stage-1 draft from verified receipts
-02  lock numbers, captions, and quotes in fixed-text.txt
-03  scribe lint + scribe factdiff baseline
-04  scribe run        fan out 4 single-dial spaceship variants per sentence
-05  local ranker      reject fact drift, lint hits, and weak candidates
-06  meter check       calibrate against platform detector via direct api
-07  scribe stage      upload metadata-stripped plates to unpublished draft
-08  read back         verify server json, zero data uris, publish by hand
-```
-
-## spaceship steering
-
-single-dial steering and attention locking are adapted from chuanqi sun's [spaceship](https://github.com/chuanqisun/spaceship) (`chuanqisun/spaceship`, mit license).
-
-every number, hex constant, cli command, and verbatim quotation stays attention-locked while one axis moves at a time.
-
-```text
-dial          axis
-──────────────────────────────────────────────────────────────
-a             structure   split packed clauses or join with ordinary commas
-b             order       lead with the act, observation, or result
-c             cut         strip textbook framing and restating beats
-d             plainness   direct bench speech, ordinary verbs, zero fluff
-```
+`scribe rank` and `scribe scan` are separate observations. `scribe revise` retains manual editorial revisions. `scribe stage` creates unpublished drafts; Scribe never publishes automatically.
 
 ## environment
 
