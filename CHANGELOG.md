@@ -1,5 +1,12 @@
 # Changelog
 
+## v0.3.0
+
+- Unified recursive closed loop restored as the default `scribe run` algorithm (`single-axis rewrites -> hard gates -> combined ML ranker + 9-coordinate edit operator -> feedback loop -> multi-round recursion`).
+- Removed all detector, percentage, and tool-name meta-chatter from generator prompts so context stays strictly on the writing.
+- Merged the 9-coordinate discourse-edit operator (`scribe operator`, `scribe audit`) directly into the core package.
+- Added private local config loader (`~/.config/scribe/config.json`) so local models, profiles, and session paths load automatically without touching tracked repo files.
+
 ## v0.2.0
 
 - Semantic graph and supported completion are the default writing method.

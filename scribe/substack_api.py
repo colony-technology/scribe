@@ -9,6 +9,8 @@ import time
 import urllib.error
 import urllib.request
 
+from . import config
+
 UA = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
 
 
@@ -37,10 +39,19 @@ def text_to_prosemirror_json(text: str):
 
 class SubstackClient:
     def __init__(self, pub=None, email=None, password=None, session_path=None, timeout=60, min_scan_interval=9.5):
-        self.pub = (pub or os.environ.get("SCRIBE_SUBSTACK_PUB", "")).strip()
-        self.email = (email or os.environ.get("SCRIBE_SUBSTACK_EMAIL", "")).strip()
+        self.pub = str(pub or config.get_setting("SCRIBE_SUBSTACK_PUB", "substack_pub", "")).strip()
+        cfg = config.load_local_config()
+        c_emails = cfg.get("candidate_emails") or []
+        self.email = str(
+            email
+            or os.environ.get("SCRIBE_SUBSTACK_EMAIL", "")
+            or os.environ.get("SUBSTACK_EMAIL", "")
+            or os.environ.get("GITHUB_COLONY_CONTACT_EMAIL", "")
+            or (c_emails[0] if c_emails else "")
+        ).strip()
         self.password = password or os.environ.get("SCRIBE_SUBSTACK_PASSWORD") or os.environ.get("SUBSTACK_PASSWORD", "")
-        self.session_path = session_path or default_session_path()
+        self.session_path = str(session_path or config.get_setting("SCRIBE_SESSION_PATH", "session_path", default_session_path()))
+        self.default_draft_id = int(config.get_setting("SCRIBE_SCAN_DRAFT_ID", "scan_draft_id", 0) or 0)
         self.timeout = timeout
         self.min_scan_interval = min_scan_interval
         self._last_scan_ts = 0.0
@@ -205,7 +216,7 @@ class SubstackClient:
         raise RuntimeError("Pangram failed after max 429 retries")
 
     def scan_text(self, text: str, draft_id=None) -> dict:
-        did = int(draft_id or os.environ.get("SCRIBE_SCAN_DRAFT_ID", "0"))
+        did = int(draft_id or self.default_draft_id or 0)
         if not did:
             raise RuntimeError("Set --draft-id or SCRIBE_SCAN_DRAFT_ID for the private meter scratchpad")
         t0 = time.time()

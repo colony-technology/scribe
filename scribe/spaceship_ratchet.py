@@ -1,7 +1,5 @@
-"""Spaceship 4-dial single-axis ratchet with crash-proof checkpoints and strict fact/quote locking.
-
-Single-dial steering and attention-lock mechanics adapt Chuanqi Sun's Spaceship IDE:
-https://github.com/chuanqisun/spaceship
+"""Unified recursive writing engine: single-axis candidate steering, integrity gates,
+mathematical discourse-edit operator, local ranker, and closed-loop feedback refinement.
 """
 import json
 import os
@@ -9,20 +7,20 @@ import re
 import subprocess
 import time
 
-from . import factdiff, lint, local_ranker
+from . import config, edit_operator, factdiff, lint, local_ranker
 from .substack_api import SubstackClient
 
 PLATE_CAPTION_RE = re.compile(r"^Plate\s+[IVX]+\.")
 MIN_SCAN_WORDS = 115
 
-DEFAULT_PRIMER = """Write directly as the author in first person. Never narrate about the author from outside.
+DEFAULT_PRIMER = """Write directly as the author in first person. Stay inside the thought.
 
-Voice discipline:
-- Plain, ordinary verbs ("we ran", "we checked", "we counted", "it took") instead of clever essayist metaphors.
-- Lead with the act, the observation, or the plain consequence.
-- Mix short declarative sentences (7-14 words) with natural spoken joins (", and", ", so", ", but", "because").
-- Zero em-dashes, zero inflated adjectives, zero setup/turn/land beats, zero restating sentences, zero symmetrical closing pairs, zero fake typos.
-- ATTENTION LOCK: Every number, hex constant, date, unit, quotation inside "...", CLI command inside backticks, and proper name MUST survive unchanged in every variant."""
+Writing rules:
+- Use plain, ordinary verbs ("we ran", "we checked", "we counted", "it took", "it holds", "it stays") rather than clever essayist metaphors.
+- Lead with the act, the measurement, or the direct consequence.
+- Mix short declarative sentences (7-16 words) with natural spoken joins (", and", ", so", ", but", "because").
+- Zero em-dashes, zero inflated adjectives, zero theatrical framing, zero restating closers, zero symmetrical closing pairs, zero fake typos.
+- Preserve every number, unit, hex digest, URL, DOI, date, quotation inside "...", CLI command inside backticks, and proper name exactly."""
 
 
 def quotes_of(text: str):
@@ -37,10 +35,14 @@ def split_blocks(md_text: str, fixed_lines):
         if not b:
             continue
         lines = [ln.strip() for ln in b.splitlines() if ln.strip()]
-        is_table = all(ln.startswith(("|", "![", "<")) for ln in lines)
-        is_fixed = len(lines) == 1 and (
-            lines[0] in fixed_set
-            or bool(PLATE_CAPTION_RE.match(lines[0]))
+        is_table = (
+            all(ln.startswith(("|", "![", "<")) for ln in lines)
+            or b.startswith("```")
+            or any(ch in b for ch in ("├─", "└─", "──►", "────"))
+        )
+        is_fixed = (
+            (len(lines) == 1 and (lines[0] in fixed_set or bool(PLATE_CAPTION_RE.match(lines[0]))))
+            or all(ln in fixed_set for ln in lines)
         )
         if is_table or is_fixed:
             blocks.append({"kind": "fixed", "text": b, "is_table": is_table})
@@ -54,7 +56,7 @@ def split_blocks(md_text: str, fixed_lines):
                     in_q = not in_q
                 if not in_q and re.search(r'[.!?]["”]?$', tok):
                     nxt = tokens[i + 2] if i + 2 < len(tokens) else ""
-                    if nxt and re.match(r'^[A-Z0-9"“(\[]', nxt):
+                    if nxt and re.match(r'^[A-Za-z0-9"“(\[]', nxt):
                         s = "".join(buf).strip()
                         if s:
                             sents.append(s)
@@ -97,17 +99,25 @@ def _extract_json(text: str) -> dict:
     return json.loads(m.group(0))
 
 
+def _load_clean_primer(custom_primer=None) -> str:
+    if custom_primer:
+        return custom_primer
+    return DEFAULT_PRIMER
+
+
 def call_cli_generator(sentences, prev_context: str, model: str, generator_cmd=None, primer=None, rescue_note: str = "", timeout: int = 120) -> dict:
+    """Generate 4 clean linguistic rewrites per sentence with zero meta-pollution."""
     cli_bin = generator_cmd or os.environ.get("SCRIBE_GENERATOR_CMD", "agy")
+    note_block = f"{rescue_note.strip()}\n\n" if rescue_note and rescue_note.strip() else ""
     prompt = (
-        f"{primer or DEFAULT_PRIMER}\n\n"
-        f"Context kept immediately before this paragraph:\n\"\"\"\n{prev_context[-1200:]}\n\"\"\"\n\n"
-        f"{rescue_note}\n"
-        "For EACH numbered sentence below, produce 4 orthogonal single-dial variants:\n"
-        "  a = structure (split packed clauses or join with ordinary comma/and/but/so)\n"
-        "  b = order (front-load the act, observation, or result)\n"
-        "  c = cut (strip textbook setup/abstract framing; state the concrete act)\n"
-        "  d = plainness (direct spoken bench voice, ordinary verbs)\n\n"
+        f"{_load_clean_primer(primer)}\n\n"
+        f"Immediate context:\n\"\"\"\n{prev_context[-1200:]}\n\"\"\"\n\n"
+        f"{note_block}"
+        "For each numbered sentence below, write 4 distinct rewrites moving one axis at a time:\n"
+        "  a = clause rhythm (split packed clauses or connect cleanly with ordinary commas, and, so, or but)\n"
+        "  b = order (put the concrete action, observation, or physical result first)\n"
+        "  c = tight cut (drop setup words and state only the concrete claim)\n"
+        "  d = plain speech (how you say it aloud across a workbench with ordinary verbs)\n\n"
         "Output ONLY valid JSON:\n"
         "{\"items\": [{\"idx\": 0, \"a\": \"...\", \"b\": \"...\", \"c\": \"...\", \"d\": \"...\"}, ...]}\n\n"
         "Sentences:\n"
@@ -143,7 +153,6 @@ def render_document(state: dict, include_tables: bool = True, upto_block=None, e
 
 
 def render_full_with_override(state: dict, include_tables: bool = True, replace_pos=None, replace_text=None) -> str:
-    """Render the entire document using kept sentences where present, falling back to source sentences."""
     parts = []
     for bi, blk in enumerate(state["blocks"]):
         if blk["kind"] == "fixed":
@@ -174,6 +183,14 @@ def save_state(work_dir: str, state: dict):
         fh.write(rendered)
 
 
+def _combined_local_score(doc_text: str, rb, op_profile) -> float:
+    base = local_ranker.score_candidate(doc_text, model_bundle=rb)["rank_score"]
+    op = edit_operator.score_text_residual(doc_text, profile=op_profile)
+    # Penalize slop, self-sabotage, and operator residual cleanly without dominating ML ranker
+    penalty = op["slop_load"] * 8.0 + op["self_sabotage"] * 12.0 + op["distance"] * 2.5
+    return round(base - penalty, 3)
+
+
 def run_ratchet(
     source_path: str,
     work_dir: str,
@@ -181,13 +198,14 @@ def run_ratchet(
     model=None,
     rescue_model=None,
     ranker_model_path=None,
-    bar: int = 92,
+    bar: int = 94,
     floor: int = 85,
     top_k: int = 2,
     scan_interval: float = 9.5,
     block_mode: bool = False,
     short_mode: bool = False,
     use_meter: bool = True,
+    max_rounds: int = 3,
     reset: bool = False,
     generator_fn=None,
     scanner_fn=None,
@@ -198,9 +216,15 @@ def run_ratchet(
     fixed_set = {ln.strip() for ln in fixed_lines if ln.strip()}
     src_text = open(source_path, encoding="utf-8").read()
 
-    primary_model = model or os.environ.get("SCRIBE_MODEL", "gemini-4-hydrogen-low")
-    sec_model = rescue_model or os.environ.get("SCRIBE_RESCUE_MODEL", "gemini-3.8-flash-low")
+    primary_model = model or config.get_setting("SCRIBE_MODEL", "default_model", "gemini-4-hydrogen-low")
+    sec_model = rescue_model or config.get_setting("SCRIBE_RESCUE_MODEL", "rescue_model", "gemini-3.8-flash-low")
     gen_fn = generator_fn or call_cli_generator
+
+    if ranker_model_path is None:
+        auto_rk = config.get_setting("SCRIBE_RANKER_MODEL", "ranker_model_path", None)
+        if auto_rk and os.path.isfile(str(auto_rk)):
+            ranker_model_path = str(auto_rk)
+    op_profile = edit_operator.load_profile_safe(config.get_setting("SCRIBE_OPERATOR_PROFILE", "operator_profile_path", None))
 
     if os.path.exists(state_path) and not reset:
         state = json.load(open(state_path, encoding="utf-8"))
@@ -249,17 +273,24 @@ def run_ratchet(
                 state["tries"] += 1
                 res = scan_fn(doc_text)
                 return float(res.get("fraction_human", res["human_pct"] / 100.0)), res
-            sc = local_ranker.score_candidate(doc_text, model_bundle=rb)
-            return sc["rank_score"] / 100.0, {"human_pct": round(sc["rank_score"]), "ai_pct": max(0, 100 - round(sc["rank_score"])), "assisted_pct": 0, "words": len(doc_text.split()), "elapsed_s": 0.0}
+            sc = _combined_local_score(doc_text, rb, op_profile)
+            pct = max(0, min(100, round(sc)))
+            return pct / 100.0, {"human_pct": pct, "ai_pct": max(0, 100 - pct), "assisted_pct": 0, "words": len(doc_text.split()), "elapsed_s": 0.0}
 
         full_seed = render_full_with_override(state, include_tables=False)
         best_val, best_res = eval_doc(full_seed)
-        print(f"short-mode baseline: human={best_res['human_pct']}% ({len(editable)} editable sentences)", flush=True)
+        print(f"short-mode baseline: score={best_res['human_pct']}% ({len(editable)} editable sentences)", flush=True)
 
-        if editable and best_val * 100.0 < bar:
-            flat_orig = [orig for _, _, orig in editable]
-            var_map = gen_fn(flat_orig, full_seed, model=primary_model)
-            pool = {(bi, si): [orig] for bi, si, orig in editable}
+        rounds = max(1, int(max_rounds))
+        for rnd in range(1, rounds + 1):
+            if not editable or best_val * 100.0 >= bar:
+                break
+            cur_doc = render_full_with_override(state, include_tables=False)
+            cur_sents = [state["blocks"][bi]["kept"][si] for bi, si, _ in editable]
+            cue = "" if rnd == 1 else edit_operator.plain_editorial_cue(cur_doc, profile=op_profile)
+            var_map = gen_fn(cur_sents, cur_doc, model=primary_model, rescue_note=cue) if cue else gen_fn(cur_sents, cur_doc, model=primary_model)
+
+            pool = {(bi, si): [state["blocks"][bi]["kept"][si]] for bi, si, _ in editable}
             for idx, (bi, si, orig) in enumerate(editable):
                 for v in (var_map.get(idx) or {}).values():
                     if v and v not in pool[(bi, si)] and valid_candidate(v, orig):
@@ -267,33 +298,36 @@ def run_ratchet(
 
             if sec_model and best_val * 100.0 < bar:
                 try:
-                    rmap = gen_fn(flat_orig, full_seed, model=sec_model, rescue_note=f"Baseline read {best_res['human_pct']}% human (target {bar}%). Write plainer, direct bench prose.")
+                    sec_cue = edit_operator.plain_editorial_cue(cur_doc, profile=op_profile)
+                    rmap = gen_fn(cur_sents, cur_doc, model=sec_model, rescue_note=sec_cue)
                     for idx, (bi, si, orig) in enumerate(editable):
                         for v in (rmap.get(idx) or {}).values():
                             if v and v not in pool[(bi, si)] and valid_candidate(v, orig):
                                 pool[(bi, si)].append(v)
                 except Exception as e:
-                    print(f"  short-mode rescue err: {e}", flush=True)
+                    print(f"  round {rnd} rescue err: {e}", flush=True)
 
-            # Single whole-document local-ranker jump before sentence hill-climb
+            # Whole-document combined local-ranker + edit-operator jump
             saved_kept = {bi: list(blk["kept"]) for bi, blk in enumerate(state["blocks"]) if blk["kind"] == "prose"}
             for bi, si, orig in editable:
                 scored = []
                 for cand in pool[(bi, si)]:
                     dtxt = render_full_with_override(state, include_tables=False, replace_pos=(bi, si), replace_text=cand)
-                    scored.append((local_ranker.score_candidate(dtxt, model_bundle=rb)["rank_score"], cand))
+                    scored.append((_combined_local_score(dtxt, rb, op_profile), cand))
                 scored.sort(key=lambda x: -x[0])
                 state["blocks"][bi]["kept"][si] = scored[0][1]
             j_val, j_res = eval_doc(render_full_with_override(state, include_tables=False))
-            print(f"  short-mode local jump: human={j_res['human_pct']}%", flush=True)
+            print(f"  round {rnd} local jump: score={j_res['human_pct']}%", flush=True)
+            round_improved = False
             if j_val > best_val + 0.001:
                 best_val, best_res = j_val, j_res
+                round_improved = True
                 save_state(work_dir, state)
             else:
                 for bi, klist in saved_kept.items():
                     state["blocks"][bi]["kept"] = klist
 
-            # Whole-document sentence-by-sentence hill-climb (never skips opening 115 words)
+            # Recursive sentence-by-sentence hill-climb across the whole piece
             for bi, si, orig in editable:
                 if best_val * 100.0 >= bar:
                     break
@@ -302,7 +336,7 @@ def run_ratchet(
                 scored = []
                 for cand in alts:
                     dtxt = render_full_with_override(state, include_tables=False, replace_pos=(bi, si), replace_text=cand)
-                    scored.append((local_ranker.score_candidate(dtxt, model_bundle=rb)["rank_score"], cand))
+                    scored.append((_combined_local_score(dtxt, rb, op_profile), cand))
                 scored.sort(key=lambda x: -x[0])
                 for rsc, cand in scored[:top_k]:
                     dtxt = render_full_with_override(state, include_tables=False, replace_pos=(bi, si), replace_text=cand)
@@ -310,12 +344,15 @@ def run_ratchet(
                     if val > best_val + 0.001:
                         state["blocks"][bi]["kept"][si] = cand
                         best_val, best_res = val, res
+                        round_improved = True
                         state["cursor_block"] = bi
                         state["cursor_sent"] = si + 1
                         save_state(work_dir, state)
-                        print(f"  [short b{bi}:s{si}] KEEP human={res['human_pct']}% (local={rsc:.1f})", flush=True)
+                        print(f"  [r{rnd} b{bi}:s{si}] KEEP score={res['human_pct']}% (local={rsc:.1f})", flush=True)
                         if best_val * 100.0 >= bar:
                             break
+            if not round_improved and rnd >= 2:
+                break
 
         state["completed"] = True
         save_state(work_dir, state)
@@ -323,7 +360,7 @@ def run_ratchet(
         kept_txt = open(kept_md, encoding="utf-8").read()
         fd = factdiff.diff_texts(src_text, kept_txt)
         missing_fixed = [ln for ln in fixed_set if ln not in kept_txt]
-        pangram_line = (
+        meter_line = (
             f"AI {best_res['ai_pct']}  assisted {best_res['assisted_pct']}  human {best_res['human_pct']} ({best_res['words']} words, {best_res['elapsed_s']}s)"
             if scan_fn is not None
             else "skipped (--no-meter)"
@@ -334,7 +371,7 @@ def run_ratchet(
             f"model: {primary_model} (rescue: {sec_model})\n"
             f"kept_md: {kept_md}\n"
             f"tries: {state['tries']}\n"
-            f"pangram: {pangram_line}\n"
+            f"pangram: {meter_line}\n"
             f"factdiff: {factdiff.format_diff(fd)}\n"
             f"fixed_text: {'OK' if not missing_fixed else f'MISSING {len(missing_fixed)}'}\n"
         )
@@ -351,8 +388,8 @@ def run_ratchet(
             seen.add(cand)
             sdoc = render_document(state, include_tables=False, upto_block=bi, extra_block_idx=bi, extra_sentences=[cand])
             tail_w = " ".join(sdoc.split()[-220:])
-            sc = local_ranker.score_candidate(tail_w, model_bundle=rb)
-            ranked.append((sc["rank_score"], lbl, cand))
+            sc = _combined_local_score(tail_w, rb, op_profile)
+            ranked.append((sc, lbl, cand))
         if not ranked:
             ranked = [(0.0, "orig", orig)]
         ranked.sort(key=lambda x: -x[0])
@@ -376,7 +413,7 @@ def run_ratchet(
 
         prev_ctx = render_document(state, include_tables=False, upto_block=bi)
         print(f"\nblock {bi} ({len(rem)} sentences) -> {primary_model}", flush=True)
-        var_map = call_cli_generator(rem, prev_ctx, model=primary_model)
+        var_map = gen_fn(rem, prev_ctx, model=primary_model)
 
         top_para, top_labels = [], []
         for rel_i, orig in enumerate(rem):
@@ -394,13 +431,13 @@ def run_ratchet(
             state["cursor_block"] = bi + 1
             state["cursor_sent"] = 0
             save_state(work_dir, state)
-            print(f"  kept locally dials={top_labels}", flush=True)
+            print(f"  kept locally axes={top_labels}", flush=True)
             continue
 
         state["tries"] += 1
-        para_res = sub.scan_text(para_doc)
+        para_res = scan_fn(para_doc)
         para_hum = para_res["human_pct"]
-        print(f"  fast-1 primary human={para_hum}% ({para_res['elapsed_s']}s) dials={top_labels}", flush=True)
+        print(f"  pass-1 score={para_hum}% ({para_res['elapsed_s']}s) axes={top_labels}", flush=True)
         if para_hum >= bar:
             blk["kept"].extend(top_para)
             state["cursor_block"] = bi + 1
@@ -412,15 +449,16 @@ def run_ratchet(
         best_hum, best_para = para_hum, top_para
         if sec_model:
             try:
-                rmap = call_cli_generator(rem, prev_ctx, model=sec_model, rescue_note=f"Previous pass read {para_hum}% human (target {bar}%). Write plainer, direct bench prose.")
+                sec_cue = edit_operator.plain_editorial_cue(para_doc, profile=op_profile)
+                rmap = gen_fn(rem, prev_ctx, model=sec_model, rescue_note=sec_cue)
                 for i in range(len(rem)):
                     for k, v in rmap.get(i, {}).items():
                         merged_map[i][f"r_{k}"] = v
                 r_para = [orig if orig.strip() in fixed_set else rank_for_sentence(orig, {f"r_{k}": v for k, v in rmap.get(i, {}).items()}, bi)[0][2] for i, orig in enumerate(rem)]
                 r_doc = render_document(state, include_tables=False, upto_block=bi, extra_block_idx=bi, extra_sentences=r_para)
                 state["tries"] += 1
-                r_res = sub.scan_text(r_doc)
-                print(f"  fast-2 rescue  human={r_res['human_pct']}% ({r_res['elapsed_s']}s)", flush=True)
+                r_res = scan_fn(r_doc)
+                print(f"  pass-2 score={r_res['human_pct']}% ({r_res['elapsed_s']}s)", flush=True)
                 if r_res["human_pct"] > best_hum:
                     best_hum, best_para = r_res["human_pct"], r_para
                 if best_hum >= bar:
@@ -430,7 +468,7 @@ def run_ratchet(
                     save_state(work_dir, state)
                     continue
             except Exception as e:
-                print(f"  rescue err: {e}", flush=True)
+                print(f"  pass-2 err: {e}", flush=True)
 
         if block_mode or len(rem) <= 1:
             blk["kept"].extend(best_para)
@@ -452,7 +490,7 @@ def run_ratchet(
             for rsc, lbl, cand in rk[:top_k]:
                 sdoc = render_document(state, include_tables=False, upto_block=bi, extra_block_idx=bi, extra_sentences=[cand])
                 state["tries"] += 1
-                res = sub.scan_text(sdoc)
+                res = scan_fn(sdoc)
                 hum = res["human_pct"]
                 if best is None or hum > best[0] or (hum == best[0] and rsc > best[1]):
                     best = (hum, rsc, lbl, cand)
@@ -462,7 +500,7 @@ def run_ratchet(
             state["cursor_block"] = bi
             state["cursor_sent"] = si + 1
             save_state(work_dir, state)
-            print(f"  [b{bi}:s{si}] {best[2]} human={best[0]}%", flush=True)
+            print(f"  [b{bi}:s{si}] {best[2]} score={best[0]}%", flush=True)
 
         state["cursor_block"] = bi + 1
         state["cursor_sent"] = 0
@@ -475,18 +513,18 @@ def run_ratchet(
     kept_txt = open(kept_md, encoding="utf-8").read()
     fd = factdiff.diff_texts(src_text, kept_txt)
     missing_fixed = [ln for ln in fixed_set if ln not in kept_txt]
-    pangram_line = "skipped (--no-meter)"
-    if use_meter:
+    meter_line = "skipped (--no-meter)"
+    if use_meter and scan_fn is not None:
         full_doc = render_document(state, include_tables=False, upto_block=len(state["blocks"]) - 1)
-        fres = sub.scan_text(full_doc)
-        pangram_line = f"AI {fres['ai_pct']}  assisted {fres['assisted_pct']}  human {fres['human_pct']} ({fres['words']} words, {fres['elapsed_s']}s)"
+        fres = scan_fn(full_doc)
+        meter_line = f"AI {fres['ai_pct']}  assisted {fres['assisted_pct']}  human {fres['human_pct']} ({fres['words']} words, {fres['elapsed_s']}s)"
 
     summary = (
         f"DONE | {time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime())}\n"
         f"model: {primary_model} (rescue: {sec_model})\n"
         f"kept_md: {kept_md}\n"
         f"tries: {state['tries']}\n"
-        f"pangram: {pangram_line}\n"
+        f"pangram: {meter_line}\n"
         f"factdiff: {factdiff.format_diff(fd)}\n"
         f"fixed_text: {'OK' if not missing_fixed else f'MISSING {len(missing_fixed)}'}\n"
     )
