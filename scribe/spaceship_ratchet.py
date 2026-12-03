@@ -217,7 +217,7 @@ def run_ratchet(
     src_text = open(source_path, encoding="utf-8").read()
 
     primary_model = model or config.get_setting("SCRIBE_MODEL", "default_model", "gemini-4-hydrogen-low")
-    sec_model = rescue_model or config.get_setting("SCRIBE_RESCUE_MODEL", "rescue_model", "gemini-3.8-flash-low")
+    sec_model = rescue_model or config.get_setting("SCRIBE_RESCUE_MODEL", "rescue_model", "gemini-4-carbon-low")
     gen_fn = generator_fn or call_cli_generator
 
     if ranker_model_path is None:
