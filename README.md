@@ -11,13 +11,13 @@ Read [METHOD.md](METHOD.md) for the governing transformation. All new `scribe ru
 ### linux / macos
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/colony-technology/scribe/main/install.sh | sh
+curl -fsSL https://raw.githubusercontent.com/lmtlssss/scribe/main/install.sh | sh
 ```
 
 inspect first:
 
 ```bash
-curl -fsSLO https://raw.githubusercontent.com/colony-technology/scribe/main/install.sh
+curl -fsSLO https://raw.githubusercontent.com/lmtlssss/scribe/main/install.sh
 less install.sh
 sh install.sh
 ```
@@ -31,7 +31,7 @@ SCRIBE_VERSION=v0.1.0 sh install.sh
 from source:
 
 ```bash
-git clone https://github.com/colony-technology/scribe
+git clone https://github.com/lmtlssss/scribe
 cd scribe
 ./install.sh --from-source
 ```

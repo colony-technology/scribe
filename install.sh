@@ -1,7 +1,7 @@
 #!/usr/bin/env sh
 set -eu
 
-REPO="colony-technology/scribe"
+REPO="lmtlssss/scribe"
 PREFIX="${SCRIBE_PREFIX:-$HOME/.local}"
 BIN_DIR="$PREFIX/bin"
 LIB_DIR="$PREFIX/share/colony-scribe"
